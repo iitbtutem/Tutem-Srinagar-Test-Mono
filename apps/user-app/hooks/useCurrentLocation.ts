@@ -1,18 +1,14 @@
-// src/hooks/useLocation.ts
-
-import { useAtom } from "jotai";
-import { locationAtom } from "@/lib/location";
-import { getCurrentLocation } from "@/lib/location";
+import { useCallback } from 'react';
+import { useAtom } from 'jotai';
+import { locationAtom, getCurrentLocation } from '@/lib/location';
 
 export function useLocation() {
-  const [ location, setLocation ] = useAtom(locationAtom);
-
-  const refreshLocation = async () => {
-    const currentLocation = await getCurrentLocation();
-    setLocation(currentLocation);
-
-    return currentLocation;
-  };
+  const [location, setLocation] = useAtom(locationAtom);
+  const refreshLocation = useCallback(async () => {
+    const coords = await getCurrentLocation();
+    setLocation(coords);
+    return coords;
+  }, [setLocation]);
 
   return {
     location,

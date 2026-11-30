@@ -35,8 +35,9 @@ export default function RootLayout() {
   const { refreshLocation } = useLocation();
 
   useEffect(() => {
-    refreshLocation();
-  }, []);
+    // The booking screen handles permission/GPS errors and offers manual pickup selection.
+    void refreshLocation().catch(() => {});
+  }, [refreshLocation]);
 
   useEffect(() => {
     if (checked) {

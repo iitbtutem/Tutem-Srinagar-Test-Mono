@@ -1,6 +1,7 @@
 import { useState, useRef, useMemo, useCallback, useEffect } from 'react';
 import uuid from 'react-native-uuid';
 import Constants from 'expo-constants';
+import * as Location from 'expo-location';
 import {
   View,
   TouchableOpacity,
@@ -133,7 +134,6 @@ type NearbyDriversPanelProps = {
   genderMatch: boolean;
   setGenderMatch: React.Dispatch<React.SetStateAction<boolean>>;
   hasSearchedDrivers: boolean;
-  onFindDriver: () => void;
   isSearchingDrivers: boolean;
   onViewImage?: (uri?: string | null, name?: string) => void;
 };
@@ -147,7 +147,6 @@ function NearbyDriversPanel({
   genderMatch,
   setGenderMatch,
   hasSearchedDrivers,
-  onFindDriver,
   isSearchingDrivers,
   onViewImage,
 }: NearbyDriversPanelProps) {
@@ -192,18 +191,7 @@ function NearbyDriversPanel({
         </View>
       </View>
 
-      {!hasSearchedDrivers ? (
-        <Button
-          onPress={onFindDriver}
-          className="mt-auto h-14 rounded-xl"
-          disabled={isSearchingDrivers}>
-          {isSearchingDrivers ? (
-            <ActivityIndicator color="white" />
-          ) : (
-            <Text className="text-lg font-bold text-secondary">Find My Driver</Text>
-          )}
-        </Button>
-      ) : (
+      {hasSearchedDrivers && (
         <>
           <View className="mb-3 flex-row items-center justify-between">
             <Text className="text-lg font-bold text-foreground">Nearby drivers</Text>
@@ -340,6 +328,24 @@ export default function WhereTo() {
   const mapRef = useRef<MapView>(null);
   const pickupRef = useRef<any>(null);
   const destinationRef = useRef<any>(null);
+  const [pickupText, setPickupText] = useState('Current location');
+  const [destinationText, setDestinationText] = useState('');
+  const [pickupFocused, setPickupFocused] = useState(false);
+  const [destinationFocused, setDestinationFocused] = useState(false);
+  const [isCurrentLocationPickup, setIsCurrentLocationPickup] = useState(true);
+
+  const setPickupAddressText = (text: string) => {
+    setPickupText(text);
+    setPickupFocused(false);
+    pickupRef.current?.setAddressText(text);
+    pickupRef.current?.blur();
+  };
+  const setDestinationAddressText = (text: string) => {
+    setDestinationText(text);
+    setDestinationFocused(false);
+    destinationRef.current?.setAddressText(text);
+    destinationRef.current?.blur();
+  };
 
   const snapPoints = useMemo(() => ['45%', '85%'], []);
   const [sheetIndex, setSheetIndex] = useState(1);
@@ -352,6 +358,7 @@ export default function WhereTo() {
 
   const [pickupLocation, setPickupLocation] = useState<{
     title: string;
+    resolvedAddress?: string;
     coords: { latitude: number; longitude: number };
   } | null>(null);
 
@@ -385,6 +392,7 @@ export default function WhereTo() {
 
   const getNearbyDriversAction = useAuthenticatedAction(api.actions.nearbyDrivers.getNearbyDrivers);
   const saveRecentLocation = useAuthenticatedMutation(api.routes.rider.saveRecentLocation);
+  const removeRecentLocation = useAuthenticatedMutation(api.routes.rider.removeRecentLocation);
   const recentLocations = useAuthenticatedQuery(
     api.routes.rider.getRecentLocations,
     rider?.riderDetails?._id ? { riderId: rider.riderDetails._id } : 'skip'
@@ -394,6 +402,7 @@ export default function WhereTo() {
   const showDrivers = bothSelected;
   const [driverSearchRequested, setDriverSearchRequested] = useState(false);
   const [hasSearchedDrivers, setHasSearchedDrivers] = useState(false);
+  const canExpandSheet = !bothSelected || mapSelectionMode !== null || hasSearchedDrivers;
   const driverSearchVersion = useRef(0);
 
   const resetDriverSearch = useCallback(() => {
@@ -459,6 +468,7 @@ export default function WhereTo() {
           if (cancelled || version !== driverSearchVersion.current) return;
           setNearbyDrivers(drivers);
           setHasSearchedDrivers(true);
+          setSheetIndex(1);
         } catch (error) {
           if (cancelled || version !== driverSearchVersion.current) return;
           console.error('Discovery error:', error);
@@ -523,42 +533,104 @@ export default function WhereTo() {
   };
 
   useEffect(() => {
+    if (!isCurrentLocationPickup || selectedDriverId) return;
     let cancelled = false;
-    const version = pickupSelectionVersion.current;
+    let subscription: Location.LocationSubscription | undefined;
+    let updateVersion = 0;
+    let hasFix = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const fail = (message: string) => {
+      if (cancelled) return;
+      cancelled = true;
+      clearTimeout(timer);
+      subscription?.remove();
+      subscription = undefined;
+      setIsPickupSearching(false);
+      setPickupLocation(null);
+      setPickupAddressText('');
+      setIsCurrentLocationPickup(false);
+      rejectLocation(message);
+      setMapSelectionMode('pickup');
+    };
     const selectGpsPickup = async () => {
       setIsPickupSearching(true);
       try {
-        // The shared atom initially contains Delhi, not a device GPS fix.
-        const coords = await refreshLocation();
-        const result = await verifyIndianCoordinates(coords.latitude, coords.longitude, apiKey);
-        if (cancelled || version !== pickupSelectionVersion.current) return;
-        fitMap(coords);
-        if (result.status !== 'verified') {
-          rejectLocation(
-            `${verificationMessage(result.status)} Search for a pickup address in India.`
-          );
-          setMapSelectionMode('pickup');
+        const permission = await Location.requestForegroundPermissionsAsync();
+        if (cancelled) return;
+        if (permission.status !== 'granted') {
+          fail('Allow location access or search for a pickup address in India.');
           return;
         }
-        pickupRef.current?.setAddressText(result.title);
-        resetDriverSearch();
-        setPickupLocation({ title: result.title, coords });
+        timer = setTimeout(() => {
+          fail('Unable to get your current location. Search for a pickup address in India.');
+        }, 15_000);
+        const watcher = await Location.watchPositionAsync(
+          { accuracy: Location.Accuracy.High, distanceInterval: 10, timeInterval: 5_000 },
+          async ({ coords: position }) => {
+            if (cancelled) return;
+            const version = ++updateVersion;
+            const selectionVersion = pickupSelectionVersion.current;
+            const coords = { latitude: position.latitude, longitude: position.longitude };
+            const result = await verifyIndianCoordinates(coords.latitude, coords.longitude, apiKey);
+            if (
+              cancelled ||
+              version !== updateVersion ||
+              selectionVersion !== pickupSelectionVersion.current
+            )
+              return;
+            if (result.status !== 'verified') {
+              fail(`${verificationMessage(result.status)} Search for a pickup address in India.`);
+              return;
+            }
+            if (!hasFix) fitMap(coords);
+            hasFix = true;
+            clearTimeout(timer);
+            resetDriverSearch();
+            setPickupLocation({ title: 'Current location', resolvedAddress: result.title, coords });
+            setIsPickupSearching(false);
+          },
+          () => fail('Unable to get your current location. Search for a pickup address in India.')
+        );
+        if (cancelled) watcher.remove();
+        else subscription = watcher;
       } catch {
-        if (!cancelled && version === pickupSelectionVersion.current) {
-          rejectLocation(
-            'Unable to get your current location. Search for a pickup address in India.'
-          );
-          setMapSelectionMode('pickup');
-        }
-      } finally {
-        if (!cancelled) setIsPickupSearching(false);
+        fail('Unable to get your current location. Search for a pickup address in India.');
       }
     };
     selectGpsPickup();
     return () => {
       cancelled = true;
+      clearTimeout(timer);
+      subscription?.remove();
+      setIsPickupSearching(false);
     };
-  }, []);
+  }, [isCurrentLocationPickup, selectedDriverId]);
+
+  const clearPickup = () => {
+    pickupSelectionVersion.current += 1;
+    mapVerificationVersion.current += 1;
+    setIsCurrentLocationPickup(false);
+    setIsPickupSearching(false);
+    resetDriverSearch();
+    setSelectedDriverId(null);
+    setPickupLocation(null);
+    setPickupAddressText('');
+    setTempLocation(null);
+    setMapSelectionMode('pickup');
+    pickupRef.current?.focus();
+  };
+
+  const clearDestination = () => {
+    pickupSelectionVersion.current += 1;
+    mapVerificationVersion.current += 1;
+    resetDriverSearch();
+    setSelectedDriverId(null);
+    setDestination(null);
+    setDestinationAddressText('');
+    setTempLocation(null);
+    setMapSelectionMode('destination');
+    destinationRef.current?.focus();
+  };
 
   useEffect(() => {
     if (rider && rider.riderDetails) setGenderMatch(rider.riderDetails.genderMatching);
@@ -566,8 +638,9 @@ export default function WhereTo() {
 
   const handlePickupSelect = async (data: any, details: any = null) => {
     pickupSelectionVersion.current += 1;
+    setIsCurrentLocationPickup(false);
     if (!details?.geometry?.location || !isIndianAddress(details)) {
-      pickupRef.current?.setAddressText(pickupLocation?.title || '');
+      setPickupAddressText(pickupLocation?.title || '');
       rejectLocation('Please select a verified pickup address within India.');
       return;
     }
@@ -580,6 +653,9 @@ export default function WhereTo() {
       };
       resetDriverSearch();
       setPickupLocation({ title, coords });
+      setPickupAddressText(title);
+      setPickupFocused(false);
+      pickupRef.current?.blur();
       fitMap(coords);
       setMapSelectionMode(destination ? null : 'destination');
 
@@ -602,7 +678,7 @@ export default function WhereTo() {
 
   const handleDestinationSelect = async (data: any, details: any = null) => {
     if (!details?.geometry?.location || !isIndianAddress(details)) {
-      destinationRef.current?.setAddressText(destination?.title || '');
+      setDestinationAddressText(destination?.title || '');
       rejectLocation('Please select a verified destination within India.');
       return;
     }
@@ -615,6 +691,9 @@ export default function WhereTo() {
       };
       resetDriverSearch();
       setDestination({ title, coords: dropoffCoords });
+      setDestinationAddressText(title);
+      setDestinationFocused(false);
+      destinationRef.current?.blur();
       fitMap(dropoffCoords);
 
       // Persist to recent locations
@@ -636,8 +715,9 @@ export default function WhereTo() {
 
   const handleBackToPlanning = () => {
     resetDriverSearch();
-    pickupRef.current?.setAddressText(pickupLocation?.title || '');
+    setPickupAddressText(pickupLocation?.title || '');
     setDestination(null);
+    setDestinationAddressText('');
     setMapSelectionMode('destination');
     setSelectedDriverId(null);
     setSheetIndex(1);
@@ -653,14 +733,15 @@ export default function WhereTo() {
     let isBoth = false;
 
     if (mode === 'pickup') {
+      setIsCurrentLocationPickup(false);
       setPickupLocation({ title, coords: { latitude, longitude } });
-      pickupRef.current?.setAddressText(title);
+      setPickupAddressText(title);
       if (destination) {
         isBoth = true;
       }
     } else if (mode === 'destination') {
       setDestination({ title, coords: { latitude, longitude } });
-      destinationRef.current?.setAddressText(title);
+      setDestinationAddressText(title);
       if (pickupLocation) {
         isBoth = true;
       }
@@ -753,7 +834,7 @@ export default function WhereTo() {
   };
 
   useEffect(() => {
-    if (!!pickupLocation) pickupRef.current?.setAddressText(pickupLocation.title);
+    if (!!pickupLocation) setPickupAddressText(pickupLocation.title);
     if (bothSelected) {
       setMapSelectionMode(null);
       setSheetIndex(0);
@@ -815,15 +896,28 @@ export default function WhereTo() {
     return () => backHandler.remove();
   }, [showDrivers, confirmSheetOpen, handleBackToPlanning]);
 
-  const handleSheetChanges = useCallback((index: number) => {
-    setSheetIndex(index);
-    if (index === 0) Keyboard.dismiss();
-  }, []);
+  const handleSheetChanges = useCallback(
+    (index: number) => {
+      if (!canExpandSheet && index > 0) {
+        bottomSheetRef.current?.collapse();
+        setSheetIndex(0);
+        return;
+      }
+      setSheetIndex(index);
+      if (index === 0) Keyboard.dismiss();
+    },
+    [canExpandSheet]
+  );
 
   const handleFindDriver = useCallback(
     (fromIndex: number) => {
       // Ignore presses delivered from an outgoing layer during a sheet gesture.
       if (sheetIndex !== fromIndex || animatedIndex.value !== fromIndex) return;
+      if (isSearchingDrivers) return;
+      if (hasSearchedDrivers) {
+        setSheetIndex(1);
+        return;
+      }
       const distance = selectedRoute?.distance.value;
       if (distance === undefined || !Number.isFinite(distance)) {
         showToast({
@@ -855,9 +949,16 @@ export default function WhereTo() {
         return;
       }
       setDriverSearchRequested(true);
-      setSheetIndex(1);
     },
-    [sheetIndex, animatedIndex, selectedRoute, showToast, rideSettings]
+    [
+      sheetIndex,
+      animatedIndex,
+      selectedRoute,
+      showToast,
+      rideSettings,
+      isSearchingDrivers,
+      hasSearchedDrivers,
+    ]
   );
 
   const selectedDriver = nearbyDrivers?.find(
@@ -895,7 +996,7 @@ export default function WhereTo() {
         riderId: rider.riderDetails._id,
         driverId: selectedDriver.driver._id,
         pickup: {
-          address: pickupLocation.title,
+          address: pickupLocation.resolvedAddress ?? pickupLocation.title,
           ...pickupLocation.coords,
         },
         destination: {
@@ -943,10 +1044,15 @@ export default function WhereTo() {
                 </Button>
                 <Button
                   onPress={() => handleFindDriver(0)}
+                  disabled={isSearchingDrivers}
                   className="h-14 min-w-0 flex-1 rounded-xl px-2">
-                  <Text className="text-center text-sm font-bold text-secondary">
-                    {hasSearchedDrivers ? 'Choose Driver' : 'Find My Driver'}
-                  </Text>
+                  {isSearchingDrivers ? (
+                    <ActivityIndicator color="white" />
+                  ) : (
+                    <Text className="text-center text-sm font-bold text-secondary">
+                      {hasSearchedDrivers ? 'Choose Driver' : 'Find My Driver'}
+                    </Text>
+                  )}
                 </Button>
               </View>
             </SheetLayer>
@@ -961,6 +1067,7 @@ export default function WhereTo() {
       handleFindDriver,
       handleBackToPlanning,
       hasSearchedDrivers,
+      isSearchingDrivers,
     ]
   );
 
@@ -1060,7 +1167,7 @@ export default function WhereTo() {
       {/* ── Bottom Sheet ── */}
       <BottomSheet
         ref={bottomSheetRef}
-        index={sheetIndex}
+        index={canExpandSheet ? sheetIndex : 0}
         animatedIndex={animatedIndex}
         snapPoints={snapPoints}
         onChange={handleSheetChanges}
@@ -1071,9 +1178,9 @@ export default function WhereTo() {
         handleIndicatorStyle={{ backgroundColor: BottomSheetIndicatorColor, width: 48, height: 4 }}
         animationConfigs={{ damping: 80, overshootClamping: true, stiffness: 500 }}
         keyboardBehavior="extend"
-        // enableHandlePanningGesture={!nearbyDrivers?.length || !!selectedDriver}
-        // enableContentPanningGesture={!nearbyDrivers?.length || !!selectedDriver}
-      >
+        enableHandlePanningGesture={canExpandSheet}
+        enableContentPanningGesture={canExpandSheet}
+        enableOverDrag={canExpandSheet}>
         <View style={{ flex: 1, paddingBottom: insets.bottom }}>
           {/* OVERLAY LAYERS
               Three layers total. Only one is ever visible at a time:
@@ -1137,7 +1244,6 @@ export default function WhereTo() {
                     setGenderMatch={setGenderMatch}
                     riderGender={rider!.gender} // REMINDER GET IT CHECKED OUT, TO SEE IF IM GETTING THE USER THE RIGHT WAY
                     hasSearchedDrivers={hasSearchedDrivers}
-                    onFindDriver={() => handleFindDriver(1)}
                     isSearchingDrivers={isSearchingDrivers}
                   />
                 </View>
@@ -1177,21 +1283,39 @@ export default function WhereTo() {
                         ) : (
                           <GooglePlacesAutocomplete
                             ref={pickupRef}
-                            placeholder={
-                              isPickupSearching ? 'Loading current location...' : 'Pickup location'
-                            }
+                            placeholder="Pickup location"
                             fetchDetails={true}
                             GooglePlacesDetailsQuery={INDIA_PLACE_DETAILS_QUERY}
                             onPress={handlePickupSelect}
+                            renderRightButton={() =>
+                              pickupText ? (
+                                <TouchableOpacity
+                                  accessibilityRole="button"
+                                  accessibilityLabel="Clear pickup address"
+                                  onPress={clearPickup}
+                                  className="h-[50px] w-10 items-center justify-center">
+                                  <Feather name="x" size={18} color="#6b7280" />
+                                </TouchableOpacity>
+                              ) : (
+                                <View />
+                              )
+                            }
                             textInputProps={{
+                              value: pickupText,
+                              selection: pickupFocused ? undefined : { start: 0, end: 0 },
+                              clearButtonMode: 'never',
+                              onBlur: () => setPickupFocused(false),
                               onChangeText: (text) => {
-                                if (text.trim()) return;
+                                setPickupText(text);
+                                if (text === pickupLocation?.title) return;
                                 pickupSelectionVersion.current += 1;
+                                setIsCurrentLocationPickup(false);
+                                setIsPickupSearching(false);
                                 resetDriverSearch();
                                 setPickupLocation(null);
                               },
                               onFocus: () => {
-                                pickupSelectionVersion.current += 1;
+                                setPickupFocused(true);
                                 setMapSelectionMode('pickup');
                               },
                               placeholderTextColor: '#6b7280',
@@ -1251,13 +1375,34 @@ export default function WhereTo() {
                             fetchDetails={true}
                             GooglePlacesDetailsQuery={INDIA_PLACE_DETAILS_QUERY}
                             onPress={handleDestinationSelect}
+                            renderRightButton={() =>
+                              destinationText ? (
+                                <TouchableOpacity
+                                  accessibilityRole="button"
+                                  accessibilityLabel="Clear destination address"
+                                  onPress={clearDestination}
+                                  className="h-[50px] w-10 items-center justify-center">
+                                  <Feather name="x" size={18} color="#6b7280" />
+                                </TouchableOpacity>
+                              ) : (
+                                <View />
+                              )
+                            }
                             textInputProps={{
+                              value: destinationText,
+                              selection: destinationFocused ? undefined : { start: 0, end: 0 },
+                              clearButtonMode: 'never',
+                              onBlur: () => setDestinationFocused(false),
                               onChangeText: (text) => {
-                                if (text.trim()) return;
+                                setDestinationText(text);
+                                if (text === destination?.title) return;
                                 resetDriverSearch();
                                 setDestination(null);
                               },
-                              onFocus: () => setMapSelectionMode('destination'),
+                              onFocus: () => {
+                                setDestinationFocused(true);
+                                setMapSelectionMode('destination');
+                              },
                               placeholderTextColor: '#6b7280',
                             }}
                             query={{
@@ -1313,54 +1458,75 @@ export default function WhereTo() {
                         </Text>
                       </View>
                       {recentLocations.map((loc) => (
-                        <TouchableOpacity
+                        <View
                           key={loc._id}
-                          onPress={async () => {
-                            const mode = mapSelectionMode;
-                            const version =
-                              mode === 'pickup'
-                                ? ++pickupSelectionVersion.current
-                                : pickupSelectionVersion.current;
-                            const coords = { latitude: loc.latitude, longitude: loc.longitude };
-                            const result = await verifyIndianCoordinates(
-                              coords.latitude,
-                              coords.longitude,
-                              apiKey
-                            );
-                            if (version !== pickupSelectionVersion.current) return;
-                            if (result.status !== 'verified') {
-                              rejectLocation(verificationMessage(result.status));
-                              return;
-                            }
-                            resetDriverSearch();
-                            if (mode === 'pickup') {
-                              setPickupLocation({ title: loc.title, coords });
-                              pickupRef.current?.setAddressText(loc.title);
-                              fitMap(coords);
-                              setMapSelectionMode(destination ? null : 'destination');
-                              if (destination) {
-                                setSheetIndex(0);
+                          className="flex-row items-center border-b border-muted/30">
+                          <TouchableOpacity
+                            onPress={async () => {
+                              const mode = mapSelectionMode;
+                              const version =
+                                mode === 'pickup'
+                                  ? ++pickupSelectionVersion.current
+                                  : pickupSelectionVersion.current;
+                              const coords = { latitude: loc.latitude, longitude: loc.longitude };
+                              const result = await verifyIndianCoordinates(
+                                coords.latitude,
+                                coords.longitude,
+                                apiKey
+                              );
+                              if (version !== pickupSelectionVersion.current) return;
+                              if (result.status !== 'verified') {
+                                rejectLocation(verificationMessage(result.status));
+                                return;
+                              }
+                              resetDriverSearch();
+                              if (mode === 'pickup') {
+                                setIsCurrentLocationPickup(false);
+                                setPickupLocation({ title: loc.title, coords });
+                                setPickupAddressText(loc.title);
+                                fitMap(coords);
+                                setMapSelectionMode(destination ? null : 'destination');
+                                if (destination) {
+                                  setSheetIndex(0);
+                                  Keyboard.dismiss();
+                                }
+                              } else {
+                                setDestination({ title: loc.title, coords });
+                                setDestinationAddressText(loc.title);
+                                fitMap(coords);
+                                setMapSelectionMode(pickupLocation ? null : 'pickup');
+                                setSheetIndex(pickupLocation ? 0 : 1);
                                 Keyboard.dismiss();
                               }
-                            } else {
-                              setDestination({ title: loc.title, coords });
-                              destinationRef.current?.setAddressText(loc.title);
-                              fitMap(coords);
-                              setMapSelectionMode(pickupLocation ? null : 'pickup');
-                              setSheetIndex(pickupLocation ? 0 : 1);
-                              Keyboard.dismiss();
-                            }
-                          }}
-                          className="flex-row items-center gap-3 border-b border-muted/30 py-1.5">
-                          <View className="h-8 w-8 items-center justify-center rounded-full bg-muted/30">
-                            <Ionicons name="time-outline" size={16} color="#6b7280" />
-                          </View>
-                          <Text
-                            numberOfLines={1}
-                            className="flex-1 text-sm font-medium text-foreground">
-                            {loc.title}
-                          </Text>
-                        </TouchableOpacity>
+                            }}
+                            className="flex-1 flex-row items-center gap-3 py-1.5">
+                            <View className="h-8 w-8 items-center justify-center rounded-full bg-muted/30">
+                              <Ionicons name="time-outline" size={16} color="#6b7280" />
+                            </View>
+                            <Text
+                              numberOfLines={1}
+                              className="flex-1 text-sm font-medium text-foreground">
+                              {loc.title}
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove ${loc.title} from recents`}
+                            onPress={async () => {
+                              try {
+                                await removeRecentLocation({ locationId: loc._id });
+                              } catch {
+                                showToast({
+                                  title: 'Unable to remove address',
+                                  description: 'Please try again.',
+                                  type: 'error',
+                                });
+                              }
+                            }}
+                            className="h-11 w-11 items-center justify-center">
+                            <Feather name="x" size={18} color="#6b7280" />
+                          </TouchableOpacity>
+                        </View>
                       ))}
                     </View>
                   )}

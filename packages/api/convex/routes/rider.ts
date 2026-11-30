@@ -279,6 +279,23 @@ export const saveRecentLocation = riderMutation({
   },
 });
 
+export const removeRecentLocation = riderMutation({
+  args: {
+    locationId: v.id("riderRecentLocation"),
+  },
+  handler: async (ctx, args) => {
+    const location = await ctx.db.get(args.locationId);
+    if (location === null) return;
+
+    const rider = await ctx.db.get(location.riderId);
+    if (rider === null || rider.userId !== ctx.user._id) {
+      throw new ConvexError("Unauthorized");
+    }
+
+    await ctx.db.delete(location._id);
+  },
+});
+
 /**
  * Returns the last 5 searched locations for a rider, newest first.
  */

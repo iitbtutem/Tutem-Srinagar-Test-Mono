@@ -1328,10 +1328,15 @@ export default function RideRequest() {
         backgroundStyle={{ backgroundColor: BottomSheetBackgroundColor, borderRadius: 28 }}
         handleIndicatorStyle={{ backgroundColor: BottomSheetIndicatorColor, width: 40 }}>
         <BottomSheetScrollView
-          contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 36 }}>
+          contentContainerStyle={{
+            flexGrow: 1,
+            paddingHorizontal: 20,
+            paddingTop: 8,
+            paddingBottom: Math.max(insets.bottom, 20),
+          }}>
           {/*  Step 1: Reason selection  */}
           {cancelStep === 'reason' && (
-            <View>
+            <View style={{ flexGrow: 1 }}>
               {/* Header */}
               <View className="mb-3 flex-row items-center gap-3">
                 <View className="h-10 w-10 items-center justify-center rounded-full bg-red-500/15">
@@ -1402,7 +1407,7 @@ export default function RideRequest() {
                 </View>
               )}
               {/* Action buttons */}
-              <View className="flex-row gap-3">
+              <View className="mt-auto flex-row gap-3 pt-3">
                 <Button
                   onPress={() => {
                     cancelSheetRef.current?.close();
@@ -1435,7 +1440,7 @@ export default function RideRequest() {
 
           {/*  Step 2: Fare summary + confirm  */}
           {cancelStep === 'confirm' && (
-            <Animated.View entering={FadeInUp.duration(280)}>
+            <Animated.View entering={FadeInUp.duration(280)} style={{ flexGrow: 1 }}>
               {/* Header */}
               <View className="mb-3 flex-row items-center gap-3">
                 <View className="h-10 w-10 items-center justify-center rounded-full bg-red-500/15">
@@ -1554,6 +1559,12 @@ export default function RideRequest() {
                     </View>
                   ) : null;
                 })()}
+
+              <Text className="mb-3 text-center text-[11px] leading-4 text-slate-500">
+                {canceledRideCharges && canceledRideCharges.calculatedFare > 0
+                  ? 'Fare is calculated based on distance covered and applicable penalty.'
+                  : 'No charges apply for this cancellation.'}
+              </Text>
               {/* Action buttons */}
               {ride.status === 'Abort' ? (
                 // Driver aborted — rider just acknowledges
@@ -1565,7 +1576,7 @@ export default function RideRequest() {
                   <Text className="text-[15px] font-bold text-secondary">OK, Got it</Text>
                 </Button>
               ) : (
-                <View className="flex-row gap-3">
+                <View className="mt-auto flex-row gap-3 pt-3">
                   <Button
                     onPress={() => setCancelStep('reason')}
                     disabled={cancelling}
@@ -1589,11 +1600,6 @@ export default function RideRequest() {
                   </Button>
                 </View>
               )}
-              <Text className="mt-3 text-center text-[11px] leading-4 text-slate-500">
-                {canceledRideCharges && canceledRideCharges.calculatedFare > 0
-                  ? 'Fare is calculated based on distance covered and applicable penalty.'
-                  : 'No charges apply for this cancellation.'}
-              </Text>
             </Animated.View>
           )}
         </BottomSheetScrollView>
