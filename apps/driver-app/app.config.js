@@ -1,6 +1,6 @@
 export default {
   expo: {
-    name: "tutem-driver",
+    name: "TUTEM Driver Srinagar",
     slug: "tutem-driver",
     version: "1.0.0",
     orientation: "portrait",

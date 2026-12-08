@@ -1,6 +1,6 @@
 export default {
   expo: {
-    name: "tutem-rider",
+    name: "TUTEM User Srinagar",
     slug: "tutem-rider",
     version: "1.0.0",
     orientation: "portrait",
