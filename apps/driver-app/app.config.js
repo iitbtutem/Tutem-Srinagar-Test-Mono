@@ -15,13 +15,15 @@ export default {
     },
     assetBundlePatterns: ["**/*"],
     ios: {
-      supportsTablet: true,
+      supportsTablet: false,
       bundleIdentifier: "com.driver.tutem",
+      icon: "./assets/images/icon.png",
       infoPlist: {
         NSCameraUsageDescription: "This app uses the camera to scan barcodes on event tickets.",
         NSLocationWhenInUseUsageDescription: "This app needs to access your location to track your ride.",
         NSLocationAlwaysAndWhenInUseUsageDescription: "This app needs to access your location to track your ride.",
-        UIBackgroundModes: ["location", "fetch"]
+        UIBackgroundModes: ["location", "fetch"],
+        ITSAppUsesNonExemptEncryption: false
       },
       config: {
         googleMapsApiKey: process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY

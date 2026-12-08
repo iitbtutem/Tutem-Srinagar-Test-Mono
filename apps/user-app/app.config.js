@@ -17,11 +17,13 @@ export default {
       "**/*"
     ],
     ios: {
-      supportsTablet: true,
+      supportsTablet: false,
       bundleIdentifier: "com.rider.tutem",
+      icon: "./assets/images/icon.png",
       infoPlist: {
         NSLocationWhenInUseUsageDescription: "This app needs to access your location to pick you up and track your ride.",
-        NSLocationAlwaysAndWhenInUseUsageDescription: "This app needs to access your location to pick you up and track your ride."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "This app needs to access your location to pick you up and track your ride.",
+        ITSAppUsesNonExemptEncryption: false
       },
       config: {
         googleMapsApiKey: process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY
