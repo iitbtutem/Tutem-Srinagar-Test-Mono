@@ -91,7 +91,7 @@ export default function LoadingScreen({ message = "Loading…" }: { message?: st
         <View className="flex-row items-center gap-2">
           <View className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
           <Text className="text-[10px] font-bold tracking-widest uppercase text-muted-foreground opacity-50">
-            Tutem Driver App
+            TUTEM USER APP
           </Text>
         </View>
       </View>

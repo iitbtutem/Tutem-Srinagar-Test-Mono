@@ -19,7 +19,7 @@ export default {
     ios: {
       supportsTablet: false,
       bundleIdentifier: "com.rider.tutem",
-      icon: "./assets/images/icon.png",
+      icon: "./assets/images/ios-icon.png",
       infoPlist: {
         NSLocationWhenInUseUsageDescription: "This app needs to access your location to pick you up and track your ride.",
         NSLocationAlwaysAndWhenInUseUsageDescription: "This app needs to access your location to pick you up and track your ride.",

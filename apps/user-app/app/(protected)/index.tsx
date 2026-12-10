@@ -7,7 +7,7 @@ export default function Protected() {
 
   console.log('Rider : ', rider);
 
-  if (isLoading) return <LoadingScreen message="fetching rider" />;
+  if (isLoading) return <LoadingScreen message="fetching user" />;
   if (rider === null) return <Redirect href={'/register'} />;
   if (!rider?.riderDetails) return <Redirect href={'/registerAsRider'} />;
 
