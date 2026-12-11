@@ -183,7 +183,9 @@ export async function triggerLocation(payload: NativeLocationPayload): Promise<b
  * Unsubscribe and disconnect.
  */
 export async function disconnectNativePusher(): Promise<void> {
-  if (!isNativePusherAvailable()) return;
+  // The iOS SDK force-unwraps its native client in disconnect(). A linked
+  // module does not mean init() has run (e.g. login without an active ride).
+  if (!isNativePusherAvailable() || !_initialized) return;
 
   try {
     const pusher = getPusher();
