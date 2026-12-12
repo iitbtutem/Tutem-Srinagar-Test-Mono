@@ -5,7 +5,7 @@ import { Feather, FontAwesome, MaterialIcons } from '@expo/vector-icons';
 import { api } from '@tutem/api';
 import { useAuthenticatedQuery, useAuthenticatedMutation } from '@/hooks/customApi';
 import { Stack, useRouter } from 'expo-router';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { TouchableOpacity, View } from 'react-native';
 import Animated, {
   interpolate,
@@ -48,8 +48,6 @@ export default function Profile() {
   const router = useRouter();
   const { BottomSheetBackgroundColor, BottomSheetIndicatorColor, iconBackgroundColor } =
     useThemeColors();
-
-  const snapPoints = useMemo(() => ['50%', '80%'], []);
 
   const licenseBottomSheetRef = useRef<BottomSheet>(null);
   const vehicleBottomSheetRef = useRef<BottomSheet>(null);
@@ -175,6 +173,9 @@ export default function Profile() {
   const licenseVerification =
     VERIFICATION_CONFIG[driver.driverDetails?.isLicenseVerified ?? 'Unverified'];
   const vehicleVerification = VERIFICATION_CONFIG[vehicle?.isVerified || 'Unverified'];
+  const showVehicleImages =
+    driver.driverDetails?.organization?.isVehicleRCVerificationRequired ||
+    driver.driverDetails?.organization?.isVehicleInsuranceImageRequired;
 
   return (
     <View className="flex-1 bg-secondary">
@@ -585,7 +586,7 @@ export default function Profile() {
           ref={vehicleBottomSheetRef}
           index={-1}
           animationConfigs={{ duration: 450 }}
-          snapPoints={snapPoints}
+          snapPoints={showVehicleImages ? ['50%', '80%'] : ['30%']}
           enablePanDownToClose={true}
           backgroundStyle={{ backgroundColor: BottomSheetBackgroundColor }}
           handleIndicatorStyle={{ backgroundColor: BottomSheetIndicatorColor }}
@@ -673,10 +674,16 @@ export default function Profile() {
             </View>
 
             {/* Images */}
-            <View className="mt-3 gap-2 px-6">
-              <ImageCard label="RC Image" uri={vehicle?.rcImageKey} />
-              <ImageCard label="Insurance Image" uri={vehicle?.insuranceImageKey} />
-            </View>
+            {showVehicleImages && (
+              <View className="mt-3 gap-2 px-6">
+                {driver.driverDetails?.organization?.isVehicleRCVerificationRequired && (
+                  <ImageCard label="RC Image" uri={vehicle?.rcImageKey} />
+                )}
+                {driver.driverDetails?.organization?.isVehicleInsuranceImageRequired && (
+                  <ImageCard label="Insurance Image" uri={vehicle?.insuranceImageKey} />
+                )}
+              </View>
+            )}
           </BottomSheetView>
         </BottomSheet>
       )}
