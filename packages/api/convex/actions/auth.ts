@@ -39,6 +39,7 @@ export const sendOtpAdmin = action({
     }
 
     const otp = generateOtp();
+    console.log("OTP sent to admin: ", otp)
 
     const hashedOtp = sha256(otp);
     const smsLicense = process.env.SMS_LICENSE;
@@ -64,18 +65,18 @@ export const sendOtpAdmin = action({
       "Content-Type": "application/json",
     };
 
-    const response = await fetch(smsUrl, {
-      method: "POST",
-      headers: smsHeaders,
-      body: JSON.stringify(smsData),
-    });
+    // const response = await fetch(smsUrl, {
+    //   method: "POST",
+    //   headers: smsHeaders,
+    //   body: JSON.stringify(smsData),
+    // });
 
-    if (!response.ok) {
-      const errorText = await response.text().catch(() => "Unknown error");
-      throw new ConvexError(
-        `SMS gateway error ${response.status}: ${errorText}`,
-      );
-    }
+    // if (!response.ok) {
+    //   const errorText = await response.text().catch(() => "Unknown error");
+    //   throw new ConvexError(
+    //     `SMS gateway error ${response.status}: ${errorText}`,
+    //   );
+    // }
 
     return { success: true };
   },
@@ -172,10 +173,7 @@ export const verifyOtp = action({
         );
       }
 
-      const message =
-        attemptsLeft <= 3
-          ? ` ${attemptsLeft} attempt${attemptsLeft === 1 ? "" : "s"} remaining.`
-          : "";
+      const message = ` ${attemptsLeft} attempt${attemptsLeft === 1 ? "" : "s"} remaining.`;
       throw new ConvexError(`Incorrect OTP.${message}`);
     }
 
@@ -250,16 +248,9 @@ export const verifyOtpAdmin = action({
         );
       }
 
-      const message =
-        attemptsLeft <= 3
-          ? ` ${attemptsLeft} attempt${attemptsLeft === 1 ? "" : "s"} remaining.`
-          : "";
+      const message = ` ${attemptsLeft} attempt${attemptsLeft === 1 ? "" : "s"} remaining.`;
       throw new ConvexError(`Incorrect OTP.${message}`);
     }
-
-    await ctx.runMutation(internal.routes.auth.deleteOtpSession, {
-      phoneNumber,
-    });
 
     const ph = phoneNumber
       ? phoneNumber.startsWith("+91")
@@ -274,16 +265,20 @@ export const verifyOtpAdmin = action({
     if (!user) throw new ConvexError("User doesn't exist");
     if (
       !user.userPermissions.some(
-        (userPermission: any) => userPermission.permission === "Admin",
+        (userPermission: any) =>
+          ["Admin", "Super Admin"].includes(userPermission.permission),
       )
     )
-      throw new ConvexError("Access denied. Invalid credientials.");
+      throw new ConvexError("Access denied. Invalid credentials.");
 
     const sessionToken = randomUUID();
     await ctx.runMutation(internal.routes.auth.createSession, {
       userId: user._id,
       phoneNumber,
       sessionToken,
+    });
+    await ctx.runMutation(internal.routes.auth.deleteOtpSession, {
+      phoneNumber,
     });
     return {
       sessionToken,

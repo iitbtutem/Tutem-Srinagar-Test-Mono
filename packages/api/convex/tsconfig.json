@@ -18,9 +18,8 @@
     "forceConsistentCasingInFileNames": true,
     "module": "ESNext",
     "isolatedModules": true,
-    "noEmit": true,
-    "types": ["node"]
+    "noEmit": true
   },
-  "include": ["./**/*", "../pushNotifications.ts"],
+  "include": ["./**/*"],
   "exclude": ["./_generated"]
 }

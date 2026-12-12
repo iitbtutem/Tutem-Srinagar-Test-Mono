@@ -31,7 +31,14 @@ async function resolveSession(
     const perm = await db
       .query("userPermission")
       .withIndex("by_user", (q) => q.eq("userId", user._id))
-      .filter((q) => q.eq(q.field("permission"), requiredPermission))
+      .filter((q) =>
+        requiredPermission === "Admin"
+          ? q.or(
+              q.eq(q.field("permission"), "Admin"),
+              q.eq(q.field("permission"), "Super Admin"),
+            )
+          : q.eq(q.field("permission"), requiredPermission),
+      )
       .first();
 
     if (!perm) {
@@ -126,7 +133,11 @@ export async function validateSession(
 
   if (
     requiredPermission &&
-    !user.permissions.some((p) => p === requiredPermission)
+    !user.permissions.some(
+      (p) =>
+        p === requiredPermission ||
+        (requiredPermission === "Admin" && p === "Super Admin"),
+    )
   ) {
     throw new ConvexError("Unauthorized");
   }

@@ -8,7 +8,7 @@ import {
 } from "@/hooks/customApi";
 import { api } from "@tutem/api";
 import type { Id } from "@tutem/api";
-import { useForm } from "react-hook-form";
+import { useController, useForm, type Control } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { toast } from "sonner";
@@ -134,6 +134,102 @@ const videoSchema = z.object({
 type SettingsForm = z.infer<typeof settingsSchema>;
 type AgeSettingsForm = z.infer<typeof ageSettingsSchema>;
 type VideoForm = z.infer<typeof videoSchema>;
+
+type DistanceFieldName =
+  | "minimumRideDistance"
+  | "maximumRideDistance"
+  | "nearbyRadius"
+  | "arrivedDistance";
+
+function DistanceFieldGroup({
+  name,
+  control,
+  label,
+  description,
+  placeholder,
+}: {
+  name: DistanceFieldName;
+  control: Control<SettingsForm>;
+  label: string;
+  description: string;
+  placeholder: number;
+}) {
+  const { field, fieldState } = useController({ name, control });
+  const [unit, setUnit] = useState<"meters" | "km">("meters");
+  const [draft, setDraft] = useState<string | null>(null);
+  const scale = unit === "km" ? 1000 : 1;
+  const displayValue =
+    field.value == null || String(field.value) === ""
+      ? ""
+      : String(Number(field.value) / scale);
+
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={name} className="text-sm font-medium">
+        {label}
+      </Label>
+      <p id={`${name}-description`} className="text-xs text-muted-foreground">
+        {description}
+      </p>
+      <div className="flex items-center">
+        <Input
+          ref={field.ref}
+          id={name}
+          name={field.name}
+          type="number"
+          step="any"
+          value={draft ?? displayValue}
+          placeholder={String(placeholder / scale)}
+          aria-label={`${label} (${unit})`}
+          aria-describedby={`${name}-description${fieldState.error ? ` ${name}-error` : ""}`}
+          aria-invalid={!!fieldState.error}
+          className="min-w-0 flex-1 h-10 rounded-l-lg rounded-r-none"
+          onFocus={() => setDraft(displayValue)}
+          onChange={(event) => {
+            const value = event.target.value;
+            setDraft(value);
+            // Form validation and backend mutations always receive meters.
+            field.onChange(value === "" ? "" : Number(value) * scale);
+          }}
+          onBlur={() => {
+            setDraft(null);
+            field.onBlur();
+          }}
+        />
+        <div
+          role="group"
+          aria-label={`${label} unit`}
+          className="flex h-10 shrink-0 items-center gap-1 rounded-r-lg border border-l-0 border-input bg-muted px-1"
+        >
+          {(["meters", "km"] as const).map((option) => (
+            <button
+              key={option}
+              type="button"
+              aria-pressed={unit === option}
+              onClick={() => {
+                setDraft(null);
+                setUnit(option);
+              }}
+              className={cn(
+                "rounded-md px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                unit === option
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {option}
+            </button>
+          ))}
+        </div>
+      </div>
+      {fieldState.error && (
+        <p id={`${name}-error`} className="text-destructive text-xs">
+          {fieldState.error.message}
+        </p>
+      )}
+    </div>
+  );
+}
 
 function FieldGroup({
   label,
@@ -359,6 +455,7 @@ export function SettingsPage() {
 
   const {
     register,
+    control,
     handleSubmit,
     formState: { errors },
     reset,
@@ -552,7 +649,7 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="max-w-2xl space-y-6">
+    <div className="mx-auto w-full max-w-5xl space-y-6">
       <div className="page-header">
         <h1 className="page-title">Platform Settings</h1>
         <p className="page-description">
@@ -587,41 +684,33 @@ export function SettingsPage() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-2">
-            <FieldGroup
-              id="minimumRideDistance"
+            <DistanceFieldGroup
+              name="minimumRideDistance"
+              control={control}
+              placeholder={200}
               label="Minimum Route Distance"
               description="Shortest route allowed for a ride"
-              suffix="meters"
-              step="any"
-              error={errors.minimumRideDistance?.message}
-              {...register("minimumRideDistance")}
             />
-            <FieldGroup
-              id="maximumRideDistance"
+            <DistanceFieldGroup
+              name="maximumRideDistance"
+              control={control}
+              placeholder={60000}
               label="Maximum Route Distance"
               description="Longest route allowed for a ride"
-              suffix="meters"
-              step="any"
-              error={errors.maximumRideDistance?.message}
-              {...register("maximumRideDistance")}
             />
-            <FieldGroup
-              id="nearbyRadius"
+            <DistanceFieldGroup
+              name="nearbyRadius"
+              control={control}
               label="Nearby Radius"
               description="Radius to search for nearby drivers"
-              suffix="meters"
-              placeholder="5000"
-              error={errors.nearbyRadius?.message}
-              {...register("nearbyRadius")}
+              placeholder={5000}
             />
-            <FieldGroup
-              id="arrivedDistance"
+            <DistanceFieldGroup
+              name="arrivedDistance"
+              control={control}
               label="Arrived Distance"
               description="How close driver must be to mark arrived"
-              suffix="meters"
-              placeholder="200"
-              error={errors.arrivedDistance?.message}
-              {...register("arrivedDistance")}
+              placeholder={200}
             />
             <FieldGroup
               id="driverResponseTime"

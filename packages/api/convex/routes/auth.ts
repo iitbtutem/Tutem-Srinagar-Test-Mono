@@ -4,7 +4,7 @@ import {
   internalQuery,
   mutation,
 } from "../_generated/server";
-import { MAX_ATTEMPTS, OTP_EXPIRY_MS } from "../CONSTANTS";
+import { OTP_ATTEMPTS, OTP_EXPIRY_MS } from "../CONSTANTS";
 import { internal } from "../_generated/api";
 
 const SESSION_EXPIRY_MS = 365 * 24 * 60 * 60 * 1000;
@@ -65,7 +65,7 @@ export const incrementAttempts = internalMutation({
       .first();
     if (!session) return;
 
-    if (session.attempts + 1 >= MAX_ATTEMPTS) {
+    if (session.attempts + 1 >= OTP_ATTEMPTS) {
       await ctx.db.delete(session._id);
     } else {
       await ctx.db.patch(session._id, { attempts: session.attempts + 1 });
