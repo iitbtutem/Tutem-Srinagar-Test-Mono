@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useAuthenticatedQuery, useAuthenticatedMutation } from "@/hooks/customApi";
+import { useAuthenticatedMutation } from "@/hooks/customApi";
 import { api } from "@tutem/api";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -12,7 +12,7 @@ import { formatCurrency } from "@/lib/utils";
 
 type VehicleClass = "Bike" | "Auto" | "Cab";
 
-const VEHICLE_CLASSES: VehicleClass[] = ["Bike", "Auto", "Cab"];
+export const VEHICLE_CLASSES: VehicleClass[] = ["Bike", "Auto", "Cab"];
 
 const vehicleIcons: Record<VehicleClass, React.ReactNode> = {
   Bike: <Bike className="h-4 w-4" />,
@@ -26,7 +26,7 @@ const vehicleColors: Record<VehicleClass, string> = {
   Cab: "text-blue-600 bg-blue-50 dark:bg-blue-900/20",
 };
 
-type Rate = {
+export type Rate = {
   _id: string;
   vehicleClass: VehicleClass;
   baseDistance: number;
@@ -39,12 +39,23 @@ type Rate = {
 const rateSchema = z.object({
   vehicleClass: z.enum(["Bike", "Auto", "Cab"]),
   baseDistance: z.coerce.number().min(100, "Min 100m"),
-  baseDistanceRate: z.coerce.number().min(0),
-  ratePerKm: z.coerce.number().min(0),
-  waitingPerMinute: z.coerce.number().min(0),
+  baseDistanceRate: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.coerce.number().min(0),
+  ),
+  ratePerKm: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.coerce.number().min(0),
+  ),
+  waitingPerMinute: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.coerce.number().min(0),
+  ),
 });
 
 type RateForm = z.infer<typeof rateSchema>;
+const ratesFormSchema = z.object({ rates: z.array(rateSchema).min(1) });
+type RatesForm = z.infer<typeof ratesFormSchema>;
 
 function RateFormModal({
   orgId,
@@ -64,32 +75,32 @@ function RateFormModal({
     api.routes.organizations.updateOrganizationRate,
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [savedClasses, setSavedClasses] = useState<VehicleClass[]>([]);
+  // Keep field indexes stable as newly saved rates arrive through the live query.
+  const [formClasses] = useState(() =>
+    editRate
+      ? [editRate.vehicleClass]
+      : VEHICLE_CLASSES.filter((cls) => !existingClasses.includes(cls)),
+  );
 
   const {
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<RateForm>({
-    resolver: zodResolver(rateSchema),
-    defaultValues: editRate
-      ? {
-          vehicleClass: editRate.vehicleClass,
-          baseDistance: editRate.baseDistance,
-          baseDistanceRate: editRate.baseDistanceRate,
-          ratePerKm: editRate.ratePerKm,
-          waitingPerMinute: editRate.waitingPerMinute,
-        }
-      : { vehicleClass: "Cab" },
+  } = useForm<z.input<typeof ratesFormSchema>, unknown, RatesForm>({
+    resolver: zodResolver(ratesFormSchema),
+    defaultValues: {
+      rates: formClasses.map((vehicleClass) =>
+        editRate ? { ...editRate } : { vehicleClass },
+      ),
+    },
   });
 
-  const availableClasses = editRate
-    ? VEHICLE_CLASSES
-    : VEHICLE_CLASSES.filter((c) => !existingClasses.includes(c));
-
-  const onSubmit = async (data: RateForm) => {
+  const onSubmit = async ({ rates }: RatesForm) => {
     setIsSubmitting(true);
     try {
       if (editRate) {
+        const data = rates[0];
         await updateRate({
           id: editRate._id as any,
           baseDistance: data.baseDistance,
@@ -99,15 +110,16 @@ function RateFormModal({
         });
         toast.success("Rate updated");
       } else {
-        await createRate({
-          organizationId: orgId as any,
-          vehicleClass: data.vehicleClass,
-          baseDistance: data.baseDistance,
-          baseDistanceRate: data.baseDistanceRate,
-          ratePerKm: data.ratePerKm,
-          waitingPerMinute: data.waitingPerMinute,
-        });
-        toast.success("Rate created");
+        for (const data of rates) {
+          if (
+            savedClasses.includes(data.vehicleClass) ||
+            existingClasses.includes(data.vehicleClass)
+          )
+            continue;
+          await createRate({ organizationId: orgId as any, ...data });
+          setSavedClasses((saved) => [...saved, data.vehicleClass]);
+        }
+        toast.success("Vehicle rates created");
       }
       onClose();
     } catch (err) {
@@ -120,7 +132,10 @@ function RateFormModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
       <div
-        className="rounded-2xl border shadow-2xl w-full max-w-md"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="vehicle-rate-title"
+        className="rounded-2xl border shadow-2xl w-full max-w-4xl max-h-[90dvh] overflow-y-auto"
         style={{
           backgroundColor: "var(--color-card)",
           borderColor: "var(--color-border)",
@@ -130,135 +145,137 @@ function RateFormModal({
           className="p-5 border-b"
           style={{ borderColor: "var(--color-border)" }}
         >
-          <h2 className="text-lg font-semibold">
+          <h2 id="vehicle-rate-title" className="text-lg font-semibold">
             {editRate ? "Edit Rate" : "Add Vehicle Rate"}
           </h2>
           <p
             className="text-sm"
             style={{ color: "var(--color-muted-foreground)" }}
           >
-            Configure pricing for a vehicle class
+            {editRate
+              ? "Configure pricing for this vehicle class"
+              : "Configure pricing for each vehicle class"}
           </p>
         </div>
 
         <form onSubmit={handleSubmit(onSubmit)} className="p-5 space-y-4">
-          {/* Vehicle class */}
-          {!editRate && (
-            <div>
-              <label className="text-sm font-medium mb-1 block">
-                Vehicle Class
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {availableClasses.map((cls) => (
-                  <label key={cls} className="relative cursor-pointer">
-                    <input
-                      type="radio"
-                      value={cls}
-                      {...register("vehicleClass")}
-                      className="sr-only peer"
-                    />
-                    <div
-                      className="flex flex-col items-center gap-1.5 p-3 rounded-xl border-2 transition-all peer-checked:border-primary peer-checked:bg-primary/5"
-                      style={{ borderColor: "var(--color-border)" }}
-                    >
-                      <span className={`p-2 rounded-lg ${vehicleColors[cls]}`}>
-                        {vehicleIcons[cls]}
-                      </span>
-                      <span className="text-sm font-medium">{cls}</span>
+          <div className="space-y-4">
+            {(editRate ? [editRate.vehicleClass] : VEHICLE_CLASSES).map(
+              (cls) => {
+                const index = formClasses.indexOf(cls);
+                const isConfigured =
+                  !editRate &&
+                  (existingClasses.includes(cls) || savedClasses.includes(cls));
+                return (
+                  <fieldset
+                    key={cls}
+                    disabled={isSubmitting || isConfigured}
+                    className="min-w-0 rounded-xl border border-border p-4"
+                  >
+                    <legend className="sr-only">{cls} rates</legend>
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+                      <div className="flex shrink-0 items-center gap-2 sm:w-24 sm:pt-7">
+                        <span
+                          className={`rounded-lg p-2 ${vehicleColors[cls]}`}
+                        >
+                          {vehicleIcons[cls]}
+                        </span>
+                        <span className="text-sm font-semibold">{cls}</span>
+                      </div>
+                      {isConfigured ? (
+                        <p className="py-3 text-sm text-muted-foreground sm:py-8">
+                          Rates configured. Use Edit in Vehicle Rates to update
+                          them.
+                        </p>
+                      ) : (
+                        <div className="grid min-w-0 flex-1 grid-cols-2 gap-3 md:grid-cols-4">
+                          <input
+                            type="hidden"
+                            {...register(`rates.${index}.vehicleClass`)}
+                          />
+                          {[
+                            {
+                              id: "baseDistance",
+                              label: "Base Distance",
+                              suffix: "m",
+                              placeholder: "5000",
+                            },
+                            {
+                              id: "baseDistanceRate",
+                              label: "Base Rate",
+                              suffix: "₹",
+                              placeholder: "50",
+                            },
+                            {
+                              id: "ratePerKm",
+                              label: "Rate / km",
+                              suffix: "₹",
+                              placeholder: "12",
+                            },
+                            {
+                              id: "waitingPerMinute",
+                              label: "Waiting / min",
+                              suffix: "₹",
+                              placeholder: "2",
+                            },
+                          ].map(({ id, label, suffix, placeholder }) => {
+                            const field = id as Exclude<
+                              keyof RateForm,
+                              "vehicleClass"
+                            >;
+                            const error = errors.rates?.[index]?.[field];
+                            const inputId = `${cls}-${id}`;
+                            return (
+                              <div key={id} className="min-w-0">
+                                <label
+                                  htmlFor={inputId}
+                                  className="mb-1 block text-sm font-medium"
+                                >
+                                  {label}
+                                </label>
+                                <div className="flex">
+                                  <input
+                                    id={inputId}
+                                    type="number"
+                                    min={id === "baseDistance" ? 100 : 0}
+                                    step="0.01"
+                                    placeholder={placeholder}
+                                    aria-invalid={!!error}
+                                    aria-describedby={
+                                      error ? `${inputId}-error` : undefined
+                                    }
+                                    {...register(`rates.${index}.${field}`)}
+                                    className="h-10 min-w-0 flex-1 rounded-l-lg border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                                  />
+                                  <span className="flex h-10 items-center rounded-r-lg border border-l-0 border-input bg-muted px-2.5 text-sm text-muted-foreground">
+                                    {suffix}
+                                  </span>
+                                </div>
+                                {error && (
+                                  <p
+                                    id={`${inputId}-error`}
+                                    className="mt-1 text-xs text-destructive"
+                                  >
+                                    {error.message}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
-                  </label>
-                ))}
-              </div>
-              {availableClasses.length === 0 && (
-                <p
-                  className="text-sm"
-                  style={{ color: "var(--color-muted-foreground)" }}
-                >
-                  All vehicle classes already have rates configured.
-                </p>
-              )}
-            </div>
-          )}
-
-          {editRate && (
-            <div
-              className={`flex items-center gap-2 p-3 rounded-xl ${vehicleColors[editRate.vehicleClass]}`}
-            >
-              {vehicleIcons[editRate.vehicleClass]}
-              <span className="font-medium">{editRate.vehicleClass}</span>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-3">
-            {[
-              {
-                id: "baseDistance",
-                label: "Base Distance",
-                suffix: "m",
-                placeholder: "5000",
+                  </fieldset>
+                );
               },
-              {
-                id: "baseDistanceRate",
-                label: "Base Rate",
-                suffix: "₹",
-                placeholder: "50",
-              },
-              {
-                id: "ratePerKm",
-                label: "Rate / km",
-                suffix: "₹",
-                placeholder: "12",
-              },
-              {
-                id: "waitingPerMinute",
-                label: "Waiting / min",
-                suffix: "₹",
-                placeholder: "2",
-              },
-            ].map(({ id, label, suffix, placeholder }) => (
-              <div key={id}>
-                <label className="text-sm font-medium mb-1 block">
-                  {label}
-                </label>
-                <div className="flex">
-                  <input
-                    type="number"
-                    step="0.01"
-                    placeholder={placeholder}
-                    {...register(id as keyof RateForm)}
-                    className="flex-1 h-10 px-3 rounded-l-lg border text-sm focus:outline-none focus:ring-2 focus:ring-ring min-w-0"
-                    style={{
-                      borderColor: "var(--color-input)",
-                      backgroundColor: "var(--color-background)",
-                    }}
-                  />
-                  <span
-                    className="h-10 px-2.5 flex items-center rounded-r-lg border border-l-0 text-sm"
-                    style={{
-                      borderColor: "var(--color-input)",
-                      backgroundColor: "var(--color-muted)",
-                      color: "var(--color-muted-foreground)",
-                    }}
-                  >
-                    {suffix}
-                  </span>
-                </div>
-                {errors[id as keyof RateForm] && (
-                  <p
-                    className="text-xs mt-1"
-                    style={{ color: "var(--color-destructive)" }}
-                  >
-                    {errors[id as keyof RateForm]?.message as string}
-                  </p>
-                )}
-              </div>
-            ))}
+            )}
           </div>
 
           <div className="flex gap-3 pt-2">
             <button
               type="button"
               onClick={onClose}
+              disabled={isSubmitting}
               className="flex-1 h-10 rounded-lg border text-sm transition-colors hover:bg-muted"
               style={{ borderColor: "var(--color-border)" }}
             >
@@ -266,9 +283,7 @@ function RateFormModal({
             </button>
             <button
               type="submit"
-              disabled={
-                isSubmitting || (!editRate && availableClasses.length === 0)
-              }
+              disabled={isSubmitting || formClasses.length === 0}
               className="flex-1 h-10 rounded-lg text-sm font-medium transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
               style={{
                 backgroundColor: "var(--color-primary)",
@@ -276,7 +291,7 @@ function RateFormModal({
               }}
             >
               {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              {isSubmitting ? "Saving…" : editRate ? "Update" : "Add Rate"}
+              {isSubmitting ? "Saving…" : editRate ? "Update" : "Save Rates"}
             </button>
           </div>
         </form>
@@ -375,14 +390,16 @@ function DeleteRateModal({
   );
 }
 
-export function OrgRatesPanel({ orgId }: { orgId: string }) {
+export function OrgRatesPanel({
+  orgId,
+  rates,
+}: {
+  orgId: string;
+  rates: Rate[] | undefined;
+}) {
   const [showCreate, setShowCreate] = useState(false);
   const [editRate, setEditRate] = useState<Rate | null>(null);
   const [deleteRate, setDeleteRate] = useState<Rate | null>(null);
-
-  const rates = useAuthenticatedQuery(api.routes.organizations.getOrganizationRates, {
-    organizationId: orgId as any,
-  }) as Rate[] | undefined;
 
   const existingClasses = (rates ?? []).map((r) => r.vehicleClass);
 
@@ -421,19 +438,20 @@ export function OrgRatesPanel({ orgId }: { orgId: string }) {
             Pricing per vehicle class
           </p>
         </div>
-        {existingClasses.length < 3 && (
-          <button
-            onClick={() => setShowCreate(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors"
-            style={{
-              backgroundColor: "var(--color-primary)",
-              color: "var(--color-primary-foreground)",
-            }}
-          >
-            <Plus className="h-4 w-4" />
-            Add Rate
-          </button>
-        )}
+        {rates !== undefined &&
+          existingClasses.length < VEHICLE_CLASSES.length && (
+            <button
+              onClick={() => setShowCreate(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors"
+              style={{
+                backgroundColor: "var(--color-primary)",
+                color: "var(--color-primary-foreground)",
+              }}
+            >
+              <Plus className="h-4 w-4" />
+              Add Rate
+            </button>
+          )}
       </div>
 
       {rates === undefined ? (

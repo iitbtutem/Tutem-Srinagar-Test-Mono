@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/utils";
-import { OrgRatesPanel } from "./_orgRatesPanel";
+import { OrgRatesPanel, VEHICLE_CLASSES, type Rate } from "./_orgRatesPanel";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { OrgModal, SuspendModal } from "../_organizationsPage";
@@ -165,11 +165,17 @@ export function OrganizationDetailPage({
   initialOrganizations?: any[];
 }) {
   const router = useRouter();
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [showSuspendModal, setShowSuspendModal] = useState(false);
+  const rates = useAuthenticatedQuery(
+    api.routes.organizations.getOrganizationRates,
+    { organizationId: id as any },
+  ) as Rate[] | undefined;
 
   const liveOrganizations = useAuthenticatedQuery(
     api.routes.organizations.getAllOrganizations,
   ) as any[] | undefined;
-  
+
   const organizations = liveOrganizations ?? initialOrganizations;
   const org = organizations?.find((o: any) => o._id === id);
 
@@ -199,10 +205,13 @@ export function OrganizationDetailPage({
     );
   }
 
-  const [showEditModal, setShowEditModal] = useState(false);
-  const [showSuspendModal, setShowSuspendModal] = useState(false);
-
   const isSuspended = org.isSuspended === true;
+  const missingRateClasses =
+    rates === undefined
+      ? []
+      : VEHICLE_CLASSES.filter(
+          (cls) => !rates.some((rate) => rate.vehicleClass === cls),
+        );
 
   return (
     <div className="space-y-5">
@@ -268,6 +277,27 @@ export function OrganizationDetailPage({
         </div>
       </div>
 
+      {missingRateClasses.length > 0 && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-200"
+        >
+          <AlertTriangle
+            aria-hidden="true"
+            className="mt-0.5 h-5 w-5 shrink-0"
+          />
+          <div className="space-y-1 text-sm">
+            <p className="font-semibold">Organization rates are incomplete</p>
+            <p>Configure vehicle rates for {missingRateClasses.join(", ")}.</p>
+            <p>
+              Drivers under this organization are excluded from nearby driver
+              search results for vehicle classes without configured rates. Set
+              up the missing rates to include these drivers in search results.
+            </p>
+          </div>
+        </div>
+      )}
+
       {isSuspended && (
         <div className="p-4 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50/50 dark:bg-red-950/20 flex items-start gap-3 text-red-900 dark:text-red-200">
           <AlertTriangle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
@@ -275,7 +305,8 @@ export function OrganizationDetailPage({
             <p className="font-semibold">This Organization is Suspended</p>
             {org.suspendedReason && (
               <p className="text-xs text-red-700 dark:text-red-300">
-                <span className="font-semibold">Reason:</span> {org.suspendedReason}
+                <span className="font-semibold">Reason:</span>{" "}
+                {org.suspendedReason}
               </p>
             )}
             {org.suspendedAt && (
@@ -402,7 +433,9 @@ export function OrganizationDetailPage({
       </div>
 
       {/* Rates */}
-      <OrgRatesPanel orgId={id} />
+      <div id="vehicle-rates" className="scroll-mt-5">
+        <OrgRatesPanel orgId={id} rates={rates} />
+      </div>
     </div>
   );
 }
