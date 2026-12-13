@@ -65,7 +65,8 @@ export const getNearbyDriversQueryResultInternal = internalQuery({
         if (
           driverDetails === null ||
           driverDetails.isAvailableForRide === false ||
-          driverDetails.isBlacklisted === true
+          driverDetails.isBlacklisted === true || 
+          driverDetails.userId === rider.userId
         )
           return null;
 
