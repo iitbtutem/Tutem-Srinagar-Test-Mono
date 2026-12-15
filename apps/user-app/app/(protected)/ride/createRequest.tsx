@@ -369,6 +369,8 @@ export default function WhereTo() {
 
   const pickupSelectionVersion = useRef(0);
   const mapVerificationVersion = useRef(0);
+  const mapVerificationCoords = useRef<Cords | null>(null);
+  const mapDebounceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [selectedRoute, setSelectedRoute] = useState<{
     distance: { text: string; value: number };
@@ -725,6 +727,8 @@ export default function WhereTo() {
 
   const confirmLocationFromMap = () => {
     if (!tempLocation || isUpdatingFromMap || locationError || !mapSelectionMode) return;
+    clearTimeout(mapDebounceTimer.current);
+    mapVerificationVersion.current += 1;
     resetDriverSearch();
     if (mapSelectionMode === 'pickup') pickupSelectionVersion.current += 1;
 
@@ -764,16 +768,45 @@ export default function WhereTo() {
     Keyboard.dismiss();
   };
 
-  const invalidateMapLocation = () => {
+  const invalidateMapLocation = (region?: Cords) => {
+    if (sheetState !== 'COLLAPSED' || mapSelectionMode === null) return;
+    if (isSameMapCenter(region)) return;
+    clearTimeout(mapDebounceTimer.current);
     mapVerificationVersion.current += 1;
+    mapVerificationCoords.current = null;
     setTempLocation(null);
     setLocationError(null);
     setIsUpdatingFromMap(true);
+    // Every movement and completion event restarts the quiet period. Keeping
+    // this fallback also handles iOS changes with no matching completion event.
+    if (region) {
+      const center = { latitude: region.latitude, longitude: region.longitude };
+      mapDebounceTimer.current = setTimeout(() => {
+        void verifyMapLocation(center);
+      }, 800);
+    }
   };
 
-  const onRegionChangeComplete = async (region: Cords) => {
+  function isSameMapCenter(region?: Cords) {
+    const previous = mapVerificationCoords.current;
+    return (
+      !!region &&
+      !!previous &&
+      Math.abs(region.latitude - previous.latitude) < 0.000001 &&
+      Math.abs(region.longitude - previous.longitude) < 0.000001
+    );
+  }
+
+  const onRegionChangeComplete = (region: Cords) => {
+    invalidateMapLocation(region);
+  };
+
+  const verifyMapLocation = async (region: Cords) => {
     if (sheetState !== 'COLLAPSED' || mapSelectionMode === null) return;
+    if (isSameMapCenter(region)) return;
+    clearTimeout(mapDebounceTimer.current);
     const version = ++mapVerificationVersion.current;
+    mapVerificationCoords.current = { latitude: region.latitude, longitude: region.longitude };
     setTempLocation(null);
     setLocationError(null);
     setIsUpdatingFromMap(true);
@@ -786,19 +819,44 @@ export default function WhereTo() {
       }
       const coords = { latitude: region.latitude, longitude: region.longitude };
       setTempLocation({ title: result.title, ...coords });
-      const route = await fetchRoute(
-        mapSelectionMode === 'pickup' ? coords : (pickupLocation?.coords ?? coords),
-        mapSelectionMode === 'destination' ? coords : (destination?.coords ?? coords)
-      );
-      if (version !== mapVerificationVersion.current || !route) return;
-      setSelectedRoute(route);
-      setRouteCoords(route.polyline);
+    } catch {
+      if (version === mapVerificationVersion.current) {
+        setLocationError(verificationMessage('unverified'));
+      }
     } finally {
       if (version === mapVerificationVersion.current) setIsUpdatingFromMap(false);
     }
   };
 
+  // Directions are a preview, independent of whether the address can be confirmed.
   useEffect(() => {
+    if (!tempLocation || sheetState !== 'COLLAPSED' || mapSelectionMode === null) return;
+    let cancelled = false;
+    const version = mapVerificationVersion.current;
+    const coords = { latitude: tempLocation.latitude, longitude: tempLocation.longitude };
+    void fetchRoute(
+      mapSelectionMode === 'pickup' ? coords : (pickupLocation?.coords ?? coords),
+      mapSelectionMode === 'destination' ? coords : (destination?.coords ?? coords)
+    )
+      .then((route) => {
+        if (cancelled || version !== mapVerificationVersion.current || !route) return;
+        setSelectedRoute(route);
+        setRouteCoords(route.polyline);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [tempLocation, sheetState, mapSelectionMode, pickupLocation, destination]);
+
+  useEffect(() => {
+    clearTimeout(mapDebounceTimer.current);
+    mapVerificationVersion.current += 1;
+    mapVerificationCoords.current = null;
+    setTempLocation(null);
+    setLocationError(null);
+    setIsUpdatingFromMap(false);
+    if (sheetState !== 'COLLAPSED' || mapSelectionMode === null) return;
     invalidateMapLocation();
     const version = mapVerificationVersion.current;
     if (sheetState === 'COLLAPSED' && mapSelectionMode !== null) {
@@ -815,6 +873,7 @@ export default function WhereTo() {
         });
     }
     return () => {
+      clearTimeout(mapDebounceTimer.current);
       mapVerificationVersion.current += 1;
     };
   }, [sheetState, mapSelectionMode]);
@@ -1036,7 +1095,7 @@ export default function WhereTo() {
               visibleUntil={0.5}>
               <View className="flex-row gap-2 px-6 pb-4">
                 <Button
-                  className="h-14 min-w-0 flex-1 gap-1 rounded-xl px-2"
+                  className="h-14 min-w-0 flex-1 gap-1 rounded-xl px-2 dark:bg-destructive dark:active:bg-destructive/90"
                   variant="destructive"
                   onPress={handleBackToPlanning}>
                   <MaterialCommunityIcons name="pencil-outline" size={16} color="#ffffff" />
@@ -1091,6 +1150,23 @@ export default function WhereTo() {
           mapType="standard"
           userLocationUpdateInterval={5000}
           style={{ height: '100%', width: 'auto' }}
+          onMapReady={() => {
+            if (sheetState !== 'COLLAPSED' || mapSelectionMode === null) return;
+            const version = mapVerificationVersion.current;
+            void mapRef.current
+              ?.getCamera()
+              .then((camera) => {
+                if (version === mapVerificationVersion.current) {
+                  void onRegionChangeComplete(camera.center);
+                }
+              })
+              .catch(() => {
+                if (version === mapVerificationVersion.current) {
+                  setLocationError(verificationMessage('unverified'));
+                  setIsUpdatingFromMap(false);
+                }
+              });
+          }}
           onRegionChange={invalidateMapLocation}
           onRegionChangeComplete={onRegionChangeComplete}
           onPanDrag={() => {
@@ -1101,33 +1177,40 @@ export default function WhereTo() {
             latitudeDelta: 0.3,
             longitudeDelta: 0.3,
           }}>
-          {nearbyDrivers?.map((nearbyDriver, idx) => (
+          {/* Keep route overlays mounted: iOS Google Maps can crash when Fabric
+              repeatedly removes/reinserts siblings while the route is edited. */}
+          <Marker
+            key="pickup"
+            coordinate={pickupLocation?.coords ?? currentLocation}
+            opacity={pickupLocation ? 1 : 0}
+            tappable={!!pickupLocation}
+            anchor={{ x: 0.5, y: 0.5 }}>
+            <MaterialCommunityIcons name="map-marker" size={30} color={colors.pickup} />
+          </Marker>
+          <Marker
+            key="destination"
+            coordinate={destination?.coords ?? currentLocation}
+            opacity={destination ? 1 : 0}
+            tappable={!!destination}
+            anchor={{ x: 0.5, y: 1 }}>
+            <MaterialCommunityIcons name="map-marker" size={30} color={colors.destination} />
+          </Marker>
+          <Polyline
+            key="route"
+            coordinates={routeCoords}
+            strokeWidth={4}
+            strokeColor={routeCoords.length > 0 ? '#1a1a2e' : 'transparent'}
+            fillColor="#7800e0"
+            lineCap="round"
+            lineJoin="round"
+          />
+          {nearbyDrivers?.map((nearbyDriver) => (
             <DriverMarker
-              key={idx}
+              key={nearbyDriver.driver._id}
               location={nearbyDriver.cords}
               vehicleClass={nearbyDriver.vehicle.class}
             />
           ))}
-          {pickupLocation?.coords && (
-            <Marker coordinate={pickupLocation.coords} anchor={{ x: 0.5, y: 0.5 }}>
-              <MaterialCommunityIcons name="map-marker" size={30} color={colors.pickup} />
-            </Marker>
-          )}
-          {destination?.coords && (
-            <Marker coordinate={destination.coords} anchor={{ x: 0.5, y: 1 }}>
-              <MaterialCommunityIcons name="map-marker" size={30} color={colors.destination} />
-            </Marker>
-          )}
-          {routeCoords.length > 0 && (
-            <Polyline
-              coordinates={routeCoords}
-              strokeWidth={4}
-              strokeColor="#1a1a2e"
-              fillColor="#7800e0"
-              lineCap="round"
-              lineJoin="round"
-            />
-          )}
         </MapView>
 
         {sheetState === 'COLLAPSED' && (

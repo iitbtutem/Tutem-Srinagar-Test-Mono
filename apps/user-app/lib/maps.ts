@@ -3,6 +3,30 @@ type GoogleAddress = {
   address_components?: { short_name?: string; types: string[] }[];
 };
 
+// Bound both response headers and body decoding; a stalled geocoder must not
+// leave the map pin permanently disabled. Abort also releases the native request.
+async function fetchMapsJson(url: string) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      (async () => {
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) throw new Error('Maps request failed');
+        return response.json();
+      })(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('Maps request timed out'));
+          controller.abort();
+        }, 10_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function isIndianAddress(address: GoogleAddress): boolean {
   const countries = address.address_components?.filter((component) =>
     component.types.includes('country')
@@ -23,13 +47,11 @@ export async function verifyIndianCoordinates(
     return { status: 'unverified' };
   }
   try {
-    const response = await fetch(
+    const data = await fetchMapsJson(
       // India regional context supplies country metadata for locations such as Srinagar.
       // This is not a country restriction: the response must still explicitly contain IN.
       `https://maps.googleapis.com/maps/api/geocode/json?latlng=${latitude},${longitude}&region=in&key=${apiKey}`
     );
-    if (!response.ok) return { status: 'unverified' };
-    const data = await response.json();
     const results: GoogleAddress[] = data.results;
     if (data.status !== 'OK' || !Array.isArray(results) || results.length === 0) {
       return { status: 'unverified' };
@@ -101,8 +123,7 @@ export async function fetchRoute(
 
   try {
     const url = `https://maps.googleapis.com/maps/api/directions/json?origin=${origin.latitude},${origin.longitude}&destination=${destination.latitude},${destination.longitude}&key=${apiKey}`;
-    const response = await fetch(url);
-    const data = await response.json();
+    const data = await fetchMapsJson(url);
 
     if (data.status === 'OK' && data.routes.length > 0) {
       const points = data.routes[0].overview_polyline.points;
