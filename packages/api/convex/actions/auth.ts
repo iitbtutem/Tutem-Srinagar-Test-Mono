@@ -87,8 +87,13 @@ export const sendOtp = action({
     phoneNumber: v.string(),
   },
   handler: async (ctx, { phoneNumber }) => {
-    // Fixed OTP for the Google Play review number in both mobile apps.
-    if (phoneNumber === "7889393235" || phoneNumber === "+917889393235") {
+    // Fixed OTP for the Google Play review numbers in both mobile apps.
+    if (
+      phoneNumber === "7889393235" ||
+      phoneNumber === "+917889393235" ||
+      phoneNumber === "9149751821" ||
+      phoneNumber === "+919149751821"
+    ) {
       await ctx.runMutation(internal.routes.auth.upsertOtpSession, {
         phoneNumber,
         hashedOtp: sha256("000000"),
