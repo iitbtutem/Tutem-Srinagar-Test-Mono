@@ -1,5 +1,5 @@
 import { forwardRef, useImperativeHandle, useState } from 'react';
-import { Keyboard, Modal, Platform, Pressable, View, useColorScheme } from 'react-native';
+import { Keyboard, Modal, Platform, Pressable, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text, Button, cn } from '@tutem/ui';
@@ -25,7 +25,6 @@ const CustomDatePicker = forwardRef<CustomDatePickerHandle, CustomDatePickerProp
   ) => {
     const [show, setShow] = useState(false);
     const [draftDate, setDraftDate] = useState(new Date());
-    const colorScheme = useColorScheme();
 
     const open = () => {
       if (disabled) return;
@@ -90,7 +89,9 @@ const CustomDatePicker = forwardRef<CustomDatePickerHandle, CustomDatePickerProp
                   value={draftDate}
                   minimumDate={minimumDate}
                   maximumDate={maximumDate}
-                  themeVariant={colorScheme === 'dark' ? 'dark' : 'light'}
+                  // The app's sheet stays light in both system appearance modes.
+                  themeVariant="light"
+                  textColor="#0a0a0a"
                   style={{ height: 216, width: '100%' }}
                   onChange={(_event, selectedDate) => {
                     if (selectedDate) setDraftDate(selectedDate);
