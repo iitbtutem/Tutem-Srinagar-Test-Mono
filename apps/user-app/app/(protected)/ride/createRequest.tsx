@@ -1902,7 +1902,7 @@ export default function WhereTo() {
                   <View className="flex-row gap-2">
                     <MaterialCommunityIcons name="map-marker" size={16} color={colors.pickup} />
                     <Text numberOfLines={1} className="truncate text-sm font-bold text-foreground">
-                      {pickupLocation?.title} and we are here
+                      {pickupLocation?.title}
                     </Text>
                   </View>
                   <View className="flex-row gap-2">
